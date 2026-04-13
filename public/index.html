@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StreamHub - Premium IP TV Web</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    
+    <!-- Mux.js for MPEG-TS support -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mux.js/6.3.0/mux.min.js"></script>
+    
+    <!-- Shaka Player -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.1/shaka-player.ui.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.1/controls.css" rel="stylesheet" type="text/css" />
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <header>
+            <div class="logo">
+                <span class="icon">▶</span>
+                <h1>StreamHub</h1>
+            </div>
+            <p>Live Event Streaming</p>
+        </header>
+
+        <!-- Main Content -->
+        <main>
+            <!-- Categories / Sources -->
+            <div class="filter-section">
+                <button class="filter-btn active" data-source="ev">Events</button>
+                <button class="filter-btn" data-source="id">Indonesia</button>
+            </div>
+
+            <!-- Loader -->
+            <div id="loader" class="loader">
+                <div class="spinner"></div>
+                <p>Loading channels...</p>
+            </div>
+
+            <!-- Channels Grid -->
+            <div id="channels-grid" class="grid hidden">
+                <!-- Fetched channels will be injected here -->
+            </div>
+        </main>
+
+        <!-- Video Player Modal -->
+        <div id="player-modal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 id="modal-title">Live Stream</h2>
+                    <button id="close-modal" class="close-btn">&times;</button>
+                </div>
+                <div class="video-container" id="video-container">
+                    <span class="live-indicator">● LIVE</span>
+                    <video id="video-element" autoplay></video>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="app.js"></script>
+</body>
+</html>
