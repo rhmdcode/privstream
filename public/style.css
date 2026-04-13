@@ -281,6 +281,27 @@ header p {
 video {
     width: 100%;
     height: 100%;
+    object-fit: contain;
+    -webkit-appearance: none;
+    background: #000;
+}
+
+/* iOS native controls — hide seek when using native fallback */
+video::-webkit-media-controls-timeline {
+    display: none !important;
+}
+
+video::-webkit-media-controls-time-remaining-display,
+video::-webkit-media-controls-current-time-display {
+    display: none !important;
+}
+
+/* Prevent iOS touch issues */
+.video-container {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 @media (max-width: 600px) {

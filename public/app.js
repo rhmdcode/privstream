@@ -3,6 +3,7 @@ let currentChannels = [];
 let currentHeaders = {};
 let player = null;
 let shakaUi = null;
+let isNativeHlsMode = false;
 
 // UI Elements
 const grid = document.getElementById('channels-grid');
@@ -12,6 +13,27 @@ const modal = document.getElementById('player-modal');
 const closeModal = document.getElementById('close-modal');
 const video = document.getElementById('video-element');
 const modalTitle = document.getElementById('modal-title');
+
+// Detect Safari/iOS
+function isSafari() {
+    const ua = navigator.userAgent;
+    return /Safari/.test(ua) && !/Chrome/.test(ua) && !/CriOS/.test(ua);
+}
+
+function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function supportsMediaSource() {
+    return typeof MediaSource !== 'undefined' || typeof ManagedMediaSource !== 'undefined';
+}
+
+function supportsNativeHls() {
+    const testVideo = document.createElement('video');
+    return testVideo.canPlayType('application/vnd.apple.mpegurl') !== '' ||
+           testVideo.canPlayType('application/x-mpegURL') !== '';
+}
 
 // Base64URL to Hex converter for ClearKey
 function base64UrlToHex(base64url) {
@@ -36,8 +58,35 @@ function buildProxyUrl(originalUrl, headers) {
 // Initialize Shaka Player
 async function initPlayer() {
     shaka.polyfill.installAll();
+
+    const hasMSE = supportsMediaSource();
+    const hasNativeHls = supportsNativeHls();
+    const safari = isSafari();
+    const ios = isIOS();
+
+    console.log('Browser detection:', { safari, ios, hasMSE, hasNativeHls });
+
+    // If no MSE and no native HLS — nothing we can do
+    if (!hasMSE && !hasNativeHls) {
+        alert('Your browser does not support video playback!');
+        return;
+    }
+
+    // iOS without MSE (< iOS 17) — use native HLS mode
+    if (!hasMSE && hasNativeHls) {
+        console.log('Using native HLS mode (no MSE support)');
+        isNativeHlsMode = true;
+        return;
+    }
+
+    // MSE available — use Shaka Player
     if (!shaka.Player.isBrowserSupported()) {
-        console.error('Browser not supported for Shaka Player');
+        // Fallback to native HLS if Shaka doesn't support this browser
+        if (hasNativeHls) {
+            console.log('Shaka not supported, falling back to native HLS');
+            isNativeHlsMode = true;
+            return;
+        }
         alert('Your browser does not support Shaka Player!');
         return;
     }
@@ -46,7 +95,7 @@ async function initPlayer() {
     player = new shaka.Player();
     await player.attach(video);
 
-    // Setup Shaka UI overlay manually
+    // Setup Shaka UI overlay
     const uiContainer = document.getElementById('video-container');
     shakaUi = new shaka.ui.Overlay(player, uiContainer, video);
 
@@ -73,6 +122,8 @@ async function initPlayer() {
             },
             lowLatencyMode: true,
             autoLowLatencyMode: true,
+            // Safari: prefer native HLS when available for better compatibility
+            preferNativeHls: safari || ios,
         },
         manifest: {
             retryParameters: {
@@ -121,6 +172,44 @@ async function initPlayer() {
         console.error('Shaka Error Code:', event.detail.code, 'Data:', event.detail.data);
     });
 }
+
+// ============ Native HLS Playback (Safari/iOS fallback) ============
+
+function playNativeHls(streamUrl, headers) {
+    // For native HLS, we proxy the m3u8 URL through our server
+    // The browser handles HLS natively
+    const proxiedUrl = buildProxyUrl(streamUrl, headers);
+    
+    video.src = proxiedUrl;
+    video.load();
+    
+    // Auto-play with user gesture handling for iOS
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+        playPromise.catch(err => {
+            console.warn('Autoplay blocked, user interaction needed:', err.message);
+            // Show play button overlay for user to tap
+            video.controls = true;
+        });
+    }
+
+    // Error handling for native playback
+    video.onerror = () => {
+        const err = video.error;
+        console.error('Native video error:', err ? err.code + ' - ' + err.message : 'unknown');
+        alert('Failed to play stream natively. Error: ' + (err ? err.message : 'unknown'));
+    };
+}
+
+// Convert DASH URL to HLS URL (some CDNs support both)
+function dashToHls(url) {
+    if (url.includes('.mpd')) {
+        return url.replace('.mpd', '.m3u8').replace('/dash/', '/hls/');
+    }
+    return url;
+}
+
+// ============ Channel Logic ============
 
 // Fetch channels
 async function fetchChannels(source) {
@@ -175,6 +264,32 @@ async function playChannel(channel) {
         } catch (e) { console.warn('Failed to parse header_iptv'); }
     }
 
+    // Get stream URL — prefer HLS for Safari/iOS compatibility
+    let streamUrl = channel.hls || channel.url;
+    if (!streamUrl) {
+        alert('No stream URL found for this channel.');
+        return;
+    }
+
+    // ========= Native HLS mode (Safari/iOS without MSE) =========
+    if (isNativeHlsMode) {
+        console.log('Playing via native HLS:', streamUrl);
+        
+        // If URL is DASH, try converting to HLS
+        if (streamUrl.includes('.mpd')) {
+            streamUrl = dashToHls(streamUrl);
+            console.log('Converted DASH to HLS:', streamUrl);
+        }
+
+        // Add native video controls on iOS (since we don't have Shaka UI)
+        video.controls = true;
+        
+        playNativeHls(streamUrl, currentHeaders);
+        return;
+    }
+
+    // ========= Shaka Player mode (Chrome, Firefox, Safari 17+, etc.) =========
+
     // Configure DRM
     const drmConfig = {};
 
@@ -220,10 +335,21 @@ async function playChannel(channel) {
     player.configure({ drm: { clearKeys: {}, servers: {}, advanced: {} } });
     player.configure({ drm: drmConfig });
 
-    const streamUrl = channel.hls || channel.url;
-    if (!streamUrl) {
-        alert('No stream URL found for this channel.');
-        return;
+    // On Safari with Shaka, prefer HLS URL if available
+    if ((isSafari() || isIOS()) && streamUrl.includes('.mpd')) {
+        const hlsUrl = dashToHls(streamUrl);
+        // Test if HLS version exists by trying it first
+        console.log('Safari detected, trying HLS first:', hlsUrl);
+        try {
+            await player.load(hlsUrl);
+            console.log('HLS stream loaded on Safari');
+            if (player.isLive()) {
+                video.currentTime = player.seekRange().end;
+            }
+            return;
+        } catch (e) {
+            console.log('HLS not available, falling back to DASH');
+        }
     }
 
     try {
@@ -253,7 +379,11 @@ filterBtns.forEach(btn => {
 closeModal.addEventListener('click', async () => {
     modal.classList.add('hidden');
     video.pause();
-    if (player) {
+
+    if (isNativeHlsMode) {
+        video.removeAttribute('src');
+        video.load();
+    } else if (player) {
         await player.unload();
     }
 });
